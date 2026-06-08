@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "iSilo / PDB reader entry module"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "iSilo PDB Reader"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "PDB阅读器"
+    }
+  ]
+}

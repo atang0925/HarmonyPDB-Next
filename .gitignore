@@ -1,0 +1,15 @@
+# DevEco Studio / HarmonyOS build output
+/build
+/*/build
+/.idea
+*.iml
+.hvigor
+.cxx
+/local.properties
+/.clangd
+/.clang-format
+/.clang-tidy
+oh_modules
+/*/oh_modules
+.DS_Store
+*.log

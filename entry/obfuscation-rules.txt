@@ -1,0 +1,3 @@
+# Obfuscation is disabled for this project (see build-profile.json5).
+# Keep this file so the release build option can reference it.
+-disable-obfuscation

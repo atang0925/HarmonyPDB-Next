@@ -1,0 +1,146 @@
+import { fileIo as fs, picker } from '@kit.CoreFileKit';
+import { common } from '@kit.AbilityKit';
+import { preferences } from '@kit.ArkData';
+import { BookInfo } from '../model/BookInfo';
+import { DocumentParser } from '../pdb/DocumentParser';
+import { Logger } from './Logger';
+
+const PREF_NAME = 'pdb_reader_store';
+const KEY_BOOKS = 'books_json';
+
+/**
+ * FileService - import / persist / read book files.
+ *
+ * Imported files are copied into the app sandbox (filesDir) and their metadata
+ * is persisted with @ohos.data.preferences so the bookshelf survives restarts.
+ * Picking files uses DocumentViewPicker, which needs no runtime permission.
+ */
+export class FileService {
+  private static ctx(context: common.UIAbilityContext): common.UIAbilityContext {
+    return context;
+  }
+
+  private static async getPref(context: common.UIAbilityContext): Promise<preferences.Preferences> {
+    const options: preferences.Options = { name: PREF_NAME };
+    return preferences.getPreferences(context, options);
+  }
+
+  static async listBooks(context: common.UIAbilityContext): Promise<BookInfo[]> {
+    try {
+      const pref = await FileService.getPref(context);
+      const json = await pref.get(KEY_BOOKS, '[]') as string;
+      const arr = JSON.parse(json) as BookInfo[];
+      return arr;
+    } catch (e) {
+      Logger.error('listBooks failed: ' + JSON.stringify(e));
+      return [];
+    }
+  }
+
+  private static async saveBooks(context: common.UIAbilityContext, list: BookInfo[]): Promise<void> {
+    const pref = await FileService.getPref(context);
+    await pref.put(KEY_BOOKS, JSON.stringify(list));
+    await pref.flush();
+  }
+
+  /** Open the system document picker and return the selected file URI, or null. */
+  private static async pickFile(context: common.UIAbilityContext): Promise<string | null> {
+    const documentPicker = new picker.DocumentViewPicker(context);
+    const options = new picker.DocumentSelectOptions();
+    options.maxSelectNumber = 1;
+    const uris = await documentPicker.select(options);
+    if (uris && uris.length > 0) {
+      return uris[0];
+    }
+    return null;
+  }
+
+  private static readUriToBuffer(uri: string): ArrayBuffer {
+    const file = fs.openSync(uri, fs.OpenMode.READ_ONLY);
+    try {
+      const stat = fs.statSync(file.fd);
+      const buf = new ArrayBuffer(stat.size);
+      fs.readSync(file.fd, buf);
+      return buf;
+    } finally {
+      fs.closeSync(file);
+    }
+  }
+
+  /** Import a file chosen by the user: copy into sandbox + record metadata. */
+  static async importBook(context: common.UIAbilityContext): Promise<BookInfo | null> {
+    const uri = await FileService.pickFile(context);
+    if (!uri) {
+      return null;
+    }
+    const buf = FileService.readUriToBuffer(uri);
+
+    const fileName = FileService.baseName(uri);
+    const destPath = context.filesDir + '/' + Date.now() + '_' + fileName;
+    const destFile = fs.openSync(destPath, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE);
+    try {
+      fs.writeSync(destFile.fd, buf);
+    } finally {
+      fs.closeSync(destFile);
+    }
+
+    let format = 'PDB';
+    try {
+      format = DocumentParser.detectFormat(buf);
+    } catch (e) {
+      Logger.error('detectFormat failed: ' + JSON.stringify(e));
+    }
+
+    const info = new BookInfo();
+    info.name = fileName;
+    info.path = destPath;
+    info.size = buf.byteLength;
+    info.format = format;
+    info.addedAt = Date.now();
+
+    const list = await FileService.listBooks(context);
+    list.unshift(info);
+    await FileService.saveBooks(context, list);
+    return info;
+  }
+
+  static async deleteBook(context: common.UIAbilityContext, book: BookInfo): Promise<void> {
+    try {
+      if (fs.accessSync(book.path)) {
+        fs.unlinkSync(book.path);
+      }
+    } catch (e) {
+      Logger.error('deleteBook unlink failed: ' + JSON.stringify(e));
+    }
+    const list = await FileService.listBooks(context);
+    const filtered = list.filter((b: BookInfo) => b.path !== book.path);
+    await FileService.saveBooks(context, filtered);
+  }
+
+  static readFile(path: string): ArrayBuffer {
+    const file = fs.openSync(path, fs.OpenMode.READ_ONLY);
+    try {
+      const stat = fs.statSync(file.fd);
+      const buf = new ArrayBuffer(stat.size);
+      fs.readSync(file.fd, buf);
+      return buf;
+    } finally {
+      fs.closeSync(file);
+    }
+  }
+
+  static baseName(uri: string): string {
+    const idx = uri.lastIndexOf('/');
+    return idx >= 0 ? uri.substring(idx + 1) : uri;
+  }
+
+  static sizeText(bytes: number): string {
+    if (bytes < 1024) {
+      return bytes + ' B';
+    }
+    if (bytes < 1024 * 1024) {
+      return (bytes / 1024).toFixed(1) + ' KB';
+    }
+    return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+  }
+}
