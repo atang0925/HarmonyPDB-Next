@@ -55,15 +55,15 @@ export class FileService {
     return null;
   }
 
-  private static readUriToBuffer(uri: string): ArrayBuffer {
-    const file = fs.openSync(uri, fs.OpenMode.READ_ONLY);
+  private static async readUriToBuffer(uri: string): Promise<ArrayBuffer> {
+    const file: fs.File = await fs.open(uri, fs.OpenMode.READ_ONLY);
     try {
-      const stat = fs.statSync(file.fd);
-      const buf = new ArrayBuffer(stat.size);
-      fs.readSync(file.fd, buf);
+      const stat: fs.Stat = await fs.stat(file.fd);
+      const buf: ArrayBuffer = new ArrayBuffer(stat.size);
+      await fs.read(file.fd, buf);
       return buf;
     } finally {
-      fs.closeSync(file);
+      await fs.close(file);
     }
   }
 
@@ -73,15 +73,15 @@ export class FileService {
     if (!uri) {
       return null;
     }
-    const buf = FileService.readUriToBuffer(uri);
+    const buf: ArrayBuffer = await FileService.readUriToBuffer(uri);
 
     const fileName = FileService.baseName(uri);
     const destPath = context.filesDir + '/' + Date.now() + '_' + fileName;
-    const destFile = fs.openSync(destPath, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE);
+    const destFile: fs.File = await fs.open(destPath, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE);
     try {
-      fs.writeSync(destFile.fd, buf);
+      await fs.write(destFile.fd, buf);
     } finally {
-      fs.closeSync(destFile);
+      await fs.close(destFile);
     }
 
     let format = 'PDB';
