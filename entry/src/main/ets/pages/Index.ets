@@ -11,6 +11,7 @@ import { Logger } from '../utils/Logger';
 struct Index {
   @State books: BookInfo[] = [];
   @State loading: boolean = false;
+  @State importing: boolean = false;
 
   private context(): common.UIAbilityContext {
     return getContext(this) as common.UIAbilityContext;
@@ -29,6 +30,8 @@ struct Index {
   }
 
   async importBook(): Promise<void> {
+    if (this.importing) { return; }
+    this.importing = true;
     try {
       const info = await FileService.importBook(this.context());
       if (info) {
@@ -38,6 +41,8 @@ struct Index {
     } catch (e) {
       Logger.error('import failed: ' + JSON.stringify(e));
       promptAction.showToast({ message: '导入失败' });
+    } finally {
+      this.importing = false;
     }
   }
 
@@ -61,14 +66,21 @@ struct Index {
   }
 
   async deleteBook(book: BookInfo): Promise<void> {
-    await FileService.deleteBook(this.context(), book);
-    await this.refresh();
-    promptAction.showToast({ message: '已删除' });
+    if (this.importing) { return; }
+    try {
+      await FileService.deleteBook(this.context(), book);
+      await this.refresh();
+      promptAction.showToast({ message: '已删除' });
+    } catch (e) {
+      Logger.error('delete failed: ' + JSON.stringify(e));
+      promptAction.showToast({ message: '删除失败或书架正在更新' });
+    }
   }
 
   @Builder
   deleteButton(book: BookInfo) {
     Button('删除')
+      .enabled(!this.importing)
       .type(ButtonType.Normal)
       .backgroundColor('#FF3B30')
       .fontColor(Color.White)
@@ -86,7 +98,8 @@ struct Index {
           .fontWeight(FontWeight.Bold)
           .fontColor('#1A1A1A')
         Blank()
-        Button('导入')
+        Button(this.importing ? '导入中…' : '导入')
+          .enabled(!this.importing)
           .fontSize(15)
           .height(36)
           .onClick(() => this.importBook())
