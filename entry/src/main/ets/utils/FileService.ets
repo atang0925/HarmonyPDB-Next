@@ -16,6 +16,9 @@ const KEY_BOOKS = 'books_json';
  * Picking files uses DocumentViewPicker, which needs no runtime permission.
  */
 export class FileService {
+  private static mutationBusy: boolean = false;
+  private static sequence: number = 0;
+
   private static ctx(context: common.UIAbilityContext): common.UIAbilityContext {
     return context;
   }
@@ -60,7 +63,9 @@ export class FileService {
     try {
       const stat: fs.Stat = await fs.stat(file.fd);
       const buf: ArrayBuffer = new ArrayBuffer(stat.size);
-      await fs.read(file.fd, buf);
+      if (await fs.read(file.fd, buf) !== buf.byteLength) {
+        throw new Error('Incomplete source read');
+      }
       return buf;
     } finally {
       await fs.close(file);
@@ -69,6 +74,18 @@ export class FileService {
 
   /** Import a file chosen by the user: copy into sandbox + record metadata. */
   static async importBook(context: common.UIAbilityContext): Promise<BookInfo | null> {
+    if (FileService.mutationBusy) {
+      throw new Error('Bookshelf update in progress');
+    }
+    FileService.mutationBusy = true;
+    try {
+      return await FileService.importLocked(context);
+    } finally {
+      FileService.mutationBusy = false;
+    }
+  }
+
+  private static async importLocked(context: common.UIAbilityContext): Promise<BookInfo | null> {
     const uri = await FileService.pickFile(context);
     if (!uri) {
       return null;
@@ -76,12 +93,21 @@ export class FileService {
     const buf: ArrayBuffer = await FileService.readUriToBuffer(uri);
 
     const fileName = FileService.baseName(uri);
-    const destPath = context.filesDir + '/' + Date.now() + '_' + fileName;
-    const destFile: fs.File = await fs.open(destPath, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE);
+    const destPath = context.filesDir + '/' + Date.now() + '_' + (++FileService.sequence) + '_' + fileName;
+    const destFile: fs.File = await fs.open(destPath, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
     try {
-      await fs.write(destFile.fd, buf);
-    } finally {
-      await fs.close(destFile);
+      try {
+        if (await fs.write(destFile.fd, buf) !== buf.byteLength) {
+          throw new Error('Incomplete destination write');
+        }
+      } finally {
+        await fs.close(destFile);
+      }
+    } catch (e) {
+      try { await fs.unlink(destPath); } catch (cleanupError) {
+        Logger.error('import cleanup failed: ' + JSON.stringify(cleanupError));
+      }
+      throw new Error('File copy failed: ' + JSON.stringify(e));
     }
 
     let format = 'PDB';
@@ -105,6 +131,18 @@ export class FileService {
   }
 
   static async deleteBook(context: common.UIAbilityContext, book: BookInfo): Promise<void> {
+    if (FileService.mutationBusy) {
+      throw new Error('Bookshelf update in progress');
+    }
+    FileService.mutationBusy = true;
+    try {
+      await FileService.deleteLocked(context, book);
+    } finally {
+      FileService.mutationBusy = false;
+    }
+  }
+
+  private static async deleteLocked(context: common.UIAbilityContext, book: BookInfo): Promise<void> {
     try {
       if (fs.accessSync(book.path)) {
         fs.unlinkSync(book.path);
